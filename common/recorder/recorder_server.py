@@ -108,7 +108,7 @@ class RecorderServer:
     def _log_click_event(self, idx: int, evt: dict):
         hit_nodes = evt.get("hit_nodes")
         click_pos = evt.get("position", [0, 0])
-        duration = evt.get("duration", 0)
+        duration = evt.get("duration") or 0
         is_long = duration > self.long_press_threshold_s
         label = "long_press" if is_long else "click"
         dur_suffix = f" duration={duration}s" if is_long else ""
@@ -175,9 +175,10 @@ class RecorderServer:
         """将原始录制事件转换为回放步骤序列。
 
         Unity 端统一发送 action='click' + duration，本方法内部按阈值分流为 click / long_press。
-        合并逻辑 1：click → input_text → click 整体合并为一条 set_text_for_playback。
-        合并逻辑 2：连续 swipe + click/long_press（同 ScrollRect）合并为 scroll_and_click。
-        合并逻辑 3：连续 swipe + click/long_press（3D/HUD）合并为 pan_and_click_3d。
+        input_text 事件直接保留为独立步骤（不与前后 click 合并），
+        回放脚本中 click / set_text / click 各自独立执行。
+        合并逻辑 1：连续 swipe + click/long_press（同 ScrollRect）合并为 scroll_and_click。
+        合并逻辑 2：连续 swipe + click/long_press（3D/HUD）合并为 pan_and_click_3d。
         """
         actionable = [e for e in raw_events if e.get("action") != "ping"]
 
@@ -186,12 +187,6 @@ class RecorderServer:
 
         for i, evt in enumerate(actionable):
             action = evt.get("action", "click")
-            prev_action = actionable[i - 1].get("action") if i > 0 else None
-            next_action = actionable[i + 1].get("action") if i + 1 < len(actionable) else None
-
-            if action == "click" and (next_action == "input_text"
-                                      or prev_action == "input_text"):
-                continue
 
             ts = evt.get("timestamp_ms", 0)
             timeout = round((ts - prev_ts) / 1000.0, 2) if prev_ts > 0 else 0
@@ -217,7 +212,7 @@ class RecorderServer:
         3D/HUD 浮动节点自动升级为 pan_and_click_3d（click 和 long_press 均适用），
         duration 会被复合合并逻辑透传。
         """
-        duration = evt.get("duration", 0)
+        duration = evt.get("duration") or 0
         is_long = duration > self.long_press_threshold_s
         click_position = evt.get("position", [0.5, 0.5])
 
@@ -305,7 +300,7 @@ class RecorderServer:
         """构建 swipe 步骤，起始点同样通过 hit_nodes 定位元素。"""
         start_position = evt.get("position", [0.5, 0.5])
         end_position = evt.get("end_position", [0.5, 0.5])
-        duration = evt.get("duration", 0.5)
+        duration = evt.get("duration") or 0.5
 
         step = {
             "action": "swipe",
@@ -663,9 +658,7 @@ class RecorderServer:
     def _click_step_to_code(self, step: dict) -> str:
         args = []
         if step.get("element_data"):
-            args.append(f"element_data={step['element_data']!r}")
-        if step.get("focus"):
-            args.append(f"focus={self._fmt_coords(step['focus'])}")
+            args.append(f"element_data={self._fmt_element_data(step)}")
         if step.get("fallback_position"):
             args.append(f"fallback_position={self._fmt_coords(step['fallback_position'])}")
         args.append(f"timeout={step.get('timeout', 10)}")
@@ -674,9 +667,7 @@ class RecorderServer:
     def _long_press_step_to_code(self, step: dict) -> str:
         args = []
         if step.get("element_data"):
-            args.append(f"element_data={step['element_data']!r}")
-        if step.get("focus"):
-            args.append(f"focus={self._fmt_coords(step['focus'])}")
+            args.append(f"element_data={self._fmt_element_data(step)}")
         if step.get("fallback_position"):
             args.append(f"fallback_position={self._fmt_coords(step['fallback_position'])}")
         args.append(f"duration={step.get('duration', 1.0)}")
@@ -686,9 +677,7 @@ class RecorderServer:
     def _swipe_step_to_code(self, step: dict) -> str:
         args = []
         if step.get("element_data"):
-            args.append(f"element_data={step['element_data']!r}")
-        if step.get("focus") and step.get("element_data"):
-            args.append(f"focus={self._fmt_coords(step['focus'])}")
+            args.append(f"element_data={self._fmt_element_data(step)}")
         if step.get("fallback_start"):
             args.append(f"fallback_start={self._fmt_coords(step['fallback_start'])}")
         if step.get("end"):
@@ -710,9 +699,11 @@ class RecorderServer:
         if step.get("scroll_element_data"):
             args.append(f"scroll_element_data={step['scroll_element_data']!r}")
         if step.get("target_element_data"):
-            args.append(f"target_element_data={step['target_element_data']!r}")
-        if step.get("target_focus"):
-            args.append(f"target_focus={self._fmt_coords(step['target_focus'])}")
+            ed = dict(step['target_element_data'])
+            if step.get("target_focus"):
+                f = step['target_focus']
+                ed["focus"] = (round(f[0], 4), round(f[1], 4))
+            args.append(f"target_element_data={ed!r}")
         if step.get("target_fallback_position"):
             args.append(f"target_fallback_position={self._fmt_coords(step['target_fallback_position'])}")
         if step.get("duration"):
@@ -723,9 +714,7 @@ class RecorderServer:
     def _pan_click_3d_step_to_code(self, step: dict) -> str:
         args = []
         if step.get("element_data"):
-            args.append(f"element_data={step['element_data']!r}")
-        if step.get("focus"):
-            args.append(f"focus={self._fmt_coords(step['focus'])}")
+            args.append(f"element_data={self._fmt_element_data(step)}")
         if step.get("fallback_position"):
             args.append(f"fallback_position={self._fmt_coords(step['fallback_position'])}")
         if step.get("duration"):
@@ -735,6 +724,14 @@ class RecorderServer:
         if locator_camera is not None:
             args.append(f"locator_camera={locator_camera!r}")
         return f"await bp.click_3d_for_playback({', '.join(args)})"
+
+    def _fmt_element_data(self, step: dict) -> str:
+        """格式化 element_data，将 focus 嵌入其中作为 tuple。"""
+        ed = dict(step['element_data'])
+        if step.get("focus"):
+            f = step['focus']
+            ed["focus"] = (round(f[0], 4), round(f[1], 4))
+        return repr(ed)
 
     @staticmethod
     def _fmt_coords(coords: list) -> str:

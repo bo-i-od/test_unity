@@ -7,3 +7,5 @@ pywin32==311
 websockets==16.0
 pure_python_adb
 Requests
+mss
+pywinauto

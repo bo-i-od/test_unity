@@ -465,6 +465,68 @@ def pick_best_node(
     }
 
 
+def score_all_nodes(
+    hit_nodes: list[dict],
+    click_position: list[float],
+    prefer_components: Optional[list[str]] = None,
+) -> list[dict]:
+    """对 hit_nodes 全部评分并返回按分数降序排列的完整候选列表。
+
+    与 pick_best_node 使用相同的评分 / resolve / 去重逻辑，
+    但返回所有候选而非仅最佳者，供代码编辑器展示选择。
+    """
+    if not hit_nodes:
+        return []
+
+    max_render_order = max(
+        (n.get("render_order", 0) for n in hit_nodes if not n.get("is_3d")),
+        default=0,
+    )
+    max_area = max((n.get("area", 0) for n in hit_nodes), default=0)
+    all_nodes_by_path: dict[str, dict] = {n.get("path", ""): n for n in hit_nodes}
+
+    scored: list[tuple[float, dict, dict]] = []
+    resolved_paths_seen: set[str] = set()
+
+    for raw_node in hit_nodes:
+        resolved, ancestor_bonus = _find_resolved_node(raw_node, all_nodes_by_path)
+        r_path = resolved.get("path", "")
+
+        if r_path in resolved_paths_seen:
+            existing = next((s for s in scored if s[1].get("path") == r_path), None)
+            if existing is not None:
+                cur_order = resolved.get("render_order", 0)
+                prev_order = existing[1].get("render_order", 0)
+                if cur_order < prev_order:
+                    scored.remove(existing)
+                    resolved_paths_seen.discard(r_path)
+                else:
+                    continue
+            else:
+                continue
+
+        resolved_paths_seen.add(r_path)
+        total, breakdown = _score_node(
+            resolved, max_area, max_render_order, prefer_components, ancestor_bonus
+        )
+        scored.append((total, resolved, breakdown))
+
+    if not scored:
+        return []
+
+    scored.sort(key=lambda x: x[0], reverse=True)
+    results = []
+    for total, node, breakdown in scored:
+        focus = _compute_focus(click_position, node)
+        results.append({
+            **node,
+            "focus": focus,
+            "score": round(total, 2),
+            "score_breakdown": breakdown,
+        })
+    return results
+
+
 def _score_node(
     node: dict,
     max_area: float,

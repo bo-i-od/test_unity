@@ -258,9 +258,10 @@ public class TouchRecorder : MonoBehaviour
             timestamp_ms = tsMs,
         });
 
-        if (HasInputFieldNode(hitNodeInfos))
+        List<HitNodeInfo> inputFieldNodes = CollectInputFieldNodes(hitNodeInfos);
+        if (inputFieldNodes.Count > 0)
         {
-            pendingEditBoxHitNodes = FilterInputFieldNodes(hitNodeInfos);
+            pendingEditBoxHitNodes = inputFieldNodes;
             pendingClickPosition = clickNorm;
             return;
         }
@@ -268,23 +269,48 @@ public class TouchRecorder : MonoBehaviour
         pendingClickPosition = null;
     }
 
-    private static bool HasInputFieldNode(List<HitNodeInfo> hits)
-    {
-        if (hits == null) return false;
-        for (int i = 0; i < hits.Count; i++)
-        {
-            if (IsInputFieldComponents(hits[i].components)) return true;
-        }
-        return false;
-    }
-
-    private static List<HitNodeInfo> FilterInputFieldNodes(List<HitNodeInfo> hits)
+    /// <summary>
+    /// 从命中节点中收集 InputField/TMP_InputField 节点。
+    /// 同时检查命中节点自身及其 parent_chain，因为 Unity InputField 的
+    /// 射线检测通常命中子节点 Text/Placeholder 而非 InputField 本身。
+    /// </summary>
+    private static List<HitNodeInfo> CollectInputFieldNodes(List<HitNodeInfo> hits)
     {
         List<HitNodeInfo> result = new List<HitNodeInfo>();
         if (hits == null) return result;
+
+        HashSet<string> seenPaths = new HashSet<string>();
+
         for (int i = 0; i < hits.Count; i++)
         {
-            if (IsInputFieldComponents(hits[i].components)) result.Add(hits[i]);
+            if (IsInputFieldComponents(hits[i].components))
+            {
+                if (seenPaths.Add(hits[i].path)) result.Add(hits[i]);
+                continue;
+            }
+            if (hits[i].parent_chain == null) continue;
+            for (int j = 0; j < hits[i].parent_chain.Count; j++)
+            {
+                ParentChainEntry p = hits[i].parent_chain[j];
+                if (!IsInputFieldComponents(p.components)) continue;
+                if (!seenPaths.Add(p.path)) break;
+                result.Add(new HitNodeInfo
+                {
+                    path = p.path,
+                    name = p.name,
+                    components = p.components,
+                    depth = hits[i].depth - j - 1,
+                    area = 0f,
+                    interactable = true,
+                    position = p.position,
+                    size = p.size,
+                    render_order = hits[i].render_order,
+                    parent_chain = null,
+                    is_3d = hits[i].is_3d,
+                    locator_camera = hits[i].locator_camera,
+                });
+                break;
+            }
         }
         return result;
     }

@@ -108,6 +108,7 @@ class RecorderTab(ConnectionMixin):
         self._editor_steps: list[dict] = []
         self._editor_event_count = 0
         self._last_recorder: RecorderServer | None = None
+        self._last_recording_events: list = []
 
     def _init_config(self, app):
         if app:
@@ -925,6 +926,9 @@ class RecorderTab(ConnectionMixin):
             err_msg = str(e)
             self._ui(lambda: self._log(f"停止录制异常: {err_msg}", "err"))
         finally:
+            self._last_recorder = recorder
+            rpc = self._rpc_server
+            self._last_recording_events = list(rpc.recording_events) if rpc else []
             self._recording = False
             self._recorder = None
             self._ui(self._refresh_ui)
@@ -1129,6 +1133,7 @@ class RecorderTab(ConnectionMixin):
     def _clear_code_editor(self):
         self._editor_steps = []
         self._editor_event_count = 0
+        self._last_recording_events = []
         if not self._code_editor_window:
             return
         if not hasattr(self, '_code_text'):
@@ -1187,6 +1192,8 @@ class RecorderTab(ConnectionMixin):
                 entry["code"] = self._last_recorder._step_to_code(step)
                 entry["comment"] = self._last_recorder._build_step_comment(
                     step, i + 1)
+        elif not self._editor_steps and self._last_recorder and self._last_recording_events:
+            self._rebuild_editor_steps(self._last_recorder, self._last_recording_events)
 
         self._render_code_editor()
 
@@ -1506,21 +1513,24 @@ class RecorderTab(ConnectionMixin):
         step = entry["step"]
 
         new_locator = new_node.get("path", "")
-        new_anchor = new_node.get("anchor_point", [0.5, 0.5])
+        new_focus = new_node.get("focus", [0.5, 0.5])
         new_name = new_node.get("name", "")
         new_score = new_node.get("score", 0)
 
+        step["element_name"] = new_name
+        step["total_score"] = new_score
+
         if step.get("element_data"):
             step["element_data"]["locator"] = new_locator
-            step["element_data"]["anchor_point"] = new_anchor
+            step["focus"] = new_focus
         elif step.get("target_element_data"):
             step["target_element_data"]["locator"] = new_locator
-            step["target_element_data"]["anchor_point"] = new_anchor
+            step["target_focus"] = new_focus
 
         raw_evt = entry.get("raw_event")
         if raw_evt and raw_evt.get("hit_nodes"):
             raw_evt["_override_element"] = {
-                "locator": new_locator, "anchor_point": new_anchor,
+                "locator": new_locator, "focus": new_focus,
                 "name": new_name, "score": new_score,
             }
 
@@ -1630,7 +1640,7 @@ class RecorderTab(ConnectionMixin):
         try:
             name = os.path.splitext(os.path.basename(filepath))[0]
             recorder.output_dir = Path(os.path.dirname(filepath))
-            recorder._save_py(steps, name=name, overwrite=True)
+            recorder._save_py(steps, name=name)
             self._log(f"脚本已更新: {filepath}", "ok")
         except Exception as ex:
             self._log(f"保存脚本失败: {ex}", "err")
